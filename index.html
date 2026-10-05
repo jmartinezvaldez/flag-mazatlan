@@ -2125,6 +2125,23 @@
         .pb-slot-empty { font-size: 12.5px; font-weight: 700; color: var(--ink2); }
         .pb-slot-go { color: var(--ink2); display: flex; flex-shrink: 0; }
         .pb-slot.on .pb-slot-go { color: var(--teal); }
+        .pb-deadline { display: flex; align-items: center; gap: 8px; background: rgba(255, 201, 60, .22); border: 1px solid var(--gold); border-radius: 12px; padding: 9px 12px; margin-bottom: 12px; font-size: 12.5px; font-weight: 800; color: var(--green); }
+        .pb-deadline svg { flex-shrink: 0; }
+        .pb-r { border: 1.5px solid transparent; border-radius: 12px; }
+        .pb-r.sel { background: rgba(46, 158, 91, .14); border-color: #2E9E5B; }
+        .pb-r.sel h4 { color: #14693A; }
+        .pb-r.tie { background: rgba(255, 201, 60, .22); border-color: var(--gold); }
+        .pb-tag { display: inline-block; margin-top: 4px; background: #1F8F4E; color: #fff; font-size: 9.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; padding: 3px 8px; border-radius: 99px; }
+        .pb-tag.tie { background: #E0A100; color: #2b2000; }
+        .pb-r.out { background: rgba(217, 83, 79, .10); border-color: #D9534F; }
+        .pb-r.out .rank-val { color: #B02A2A; }
+        .pb-r.sel .rank-val { color: #14693A; }
+        .pb-r.sel .pb-res-bar i { background: #2E9E5B; }
+        .pb-r.out .pb-res-bar i { background: #D9534F; }
+        .pb-r.tie .pb-res-bar i { background: #E0A100; }
+        .pb-r .rank-info { min-width: 0; }
+        .rank-info .pb-tag { display: inline-block; width: auto; margin-top: 4px; background: #1F8F4E; color: #fff; font-size: 9.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; padding: 3px 8px; border-radius: 99px; line-height: 1.3; }
+        .rank-info .pb-tag.tie { background: #E0A100; color: #2b2000; }
     </style>
     <!-- Firebase Compat SDK -->
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
@@ -4264,7 +4281,7 @@
                 '<div class="search-box" data-route="#/buscar">' + IC.search + '<input placeholder="Buscar equipo o jugador…" readonly></div>' +
                 '<div class="cat-card" data-route="#/probowl" style="margin-bottom:10px;background:linear-gradient(120deg,#FFC93C,#FF9645);border-color:transparent">' +
                 '<div class="cat-band" style="background:linear-gradient(180deg,#0A4A3E,#0E6354)"></div>' +
-                '<div class="cat-info"><h3 style="color:#0A4A3E">Pro Bowl · Vota</h3><span style="color:rgba(10,74,62,.8)">Elige a tus QB, WR y CB para el Juego de Estrellas</span></div>' +
+                '<div class="cat-info"><h3 style="color:#0A4A3E">Pro Bowl · Vota</h3><span style="color:rgba(10,74,62,.8)">' + pbHomeSub() + '</span></div>' +
                 '<div class="chevron" style="color:#0A4A3E;opacity:1">' + IC.star + '</div>' +
                 '</div>' +
                 '<div class="cat-card" data-route="#/rankings" style="margin-bottom:16px;background:linear-gradient(120deg,#0A4A3E,#0E6354);border-color:transparent">' +
@@ -4887,7 +4904,7 @@
 
         /* ── AFTER RENDER ── */
         function afterRender(parts) {
-            if (parts[0] === 'probowl' && ADMIN && !proState.results && !proState.loadingRes && !proState.resErr) pbLoadResults();
+            if (parts[0] === 'probowl') { if (pbPhase() === 'results') { if (!proState.final && !proState.finalLoading && !proState.finalErr) pbLoadFinal(); } else if (ADMIN && !proState.results && !proState.loadingRes && !proState.resErr) pbLoadResults(); }
             if (parts[0] === 'buscar') {
                 var inp = document.getElementById('s-inp');
                 if (inp) { inp.addEventListener('input', function () { document.getElementById('s-res').innerHTML = searchHtml(inp.value); }); setTimeout(function () { inp.focus(); }, 50); }
@@ -4911,15 +4928,37 @@
            - Nominados tomados de JUEGO_DE_ESTRELLAS.xlsx (PROBOWL_NOMS).
            - En cada categoría se elige 1 QB, 1 WR y 1 CB; hay que completar TODO para enviar.
            - Solo 1 voto por día por dispositivo (fecha local).
-           - Los votos se guardan en Firestore, colección "probowl_votes"
-             (un documento por dispositivo y día). No toca la colección "flagmaz".
-           - Los resultados se ven solo en modo admin.
+           - Cierre: 5 de octubre de 2026, 10:00 pm (hora de Mazatlán).
+           - 10:01 pm: se publica la lista con los votos recibidos y quedan marcados
+             como "Seleccionado para jugar" los 2 primeros QB, 8 WR y 8 CB de cada categoría.
+           - Votos en Firestore "probowl_votes"; resultados finales en "probowl_results/final"
+             (un solo documento, para que los visitantes no lean todos los votos).
            ══════════════════════════════════════════════════════════ */
         var PROBOWL_NOMS = [{"id":"u14","name":"U14","accent":"#2EC4C0","pos":{"QB":[{"id":"estrella-halcones-yellow","n":"Estrella","t":"Halcones Yellow"},{"id":"rodriguez-redskins-guinda","n":"Rodriguez","t":"Redskins Guinda"},{"id":"nicole-osuna-avengers","n":"Nicole Osuna","t":"Avengers"},{"id":"fernanda-redskins-oro","n":"Fernanda","t":"Redskins Oro"},{"id":"emili-aztecas","n":"Emili","t":"Aztecas"},{"id":"frida-barron-halcones-black","n":"Frida Barron","t":"Halcones Black"},{"id":"alcantar-redskins-blanco","n":"Alcantar","t":"Redskins Blanco"},{"id":"sofia-redskins-gris","n":"Sofia","t":"Redskins Gris"}],"WR":[{"id":"renata-castro-redskins-oro","n":"Renata Castro","t":"Redskins Oro"},{"id":"arency-halcones-yellow","n":"Arency","t":"Halcones Yellow"},{"id":"fernanda-angulo-aztecas","n":"Fernanda Angulo","t":"Aztecas"},{"id":"bribiesca-redskins-guinda","n":"Bribiesca","t":"Redskins Guinda"},{"id":"osuna-redskins-guinda","n":"Osuna","t":"Redskins Guinda"},{"id":"isabella-redskins-oro","n":"Isabella","t":"Redskins Oro"},{"id":"ximena-redskins-oro","n":"Ximena","t":"Redskins Oro"},{"id":"rosy-aztecas","n":"Rosy","t":"Aztecas"},{"id":"ivana-avengers","n":"Ivana","t":"Avengers"},{"id":"rodriguez-redskins-guinda","n":"Rodriguez","t":"Redskins Guinda"},{"id":"melanie-aztecas","n":"Melanie","t":"Aztecas"},{"id":"valentina-halcones-black","n":"Valentina","t":"Halcones Black"},{"id":"mayrin-halcones-black","n":"Mayrin","t":"Halcones Black"},{"id":"melisa-redskins-gris","n":"Melisa","t":"Redskins Gris"}],"CB":[{"id":"bernal-redskins-blanco","n":"Bernal","t":"Redskins Blanco"},{"id":"zoe-avengers","n":"Zoe","t":"Avengers"},{"id":"natalia-halconas-yellow","n":"Natalia","t":"Halconas Yellow"},{"id":"lizarraga-redskins-guinda","n":"Lizarraga","t":"Redskins Guinda"},{"id":"griselda-redskins-oro","n":"Griselda","t":"Redskins Oro"},{"id":"karime-redskins-blanco","n":"Karime","t":"Redskins Blanco"},{"id":"nahomi-halconas-yellow","n":"Nahomi","t":"Halconas Yellow"},{"id":"nicole-halconas-yellow","n":"Nicole","t":"Halconas Yellow"},{"id":"melisa-redskins-gris","n":"Melisa","t":"Redskins Gris"},{"id":"monserrat-redskins-gris","n":"Monserrat","t":"Redskins Gris"},{"id":"valeria-halcones-yellow","n":"Valeria","t":"Halcones Yellow"}]}},{"id":"u16","name":"U16","accent":"#2D8FD8","pos":{"QB":[{"id":"paris-morales-black-panters","n":"Paris Morales","t":"Black Panters"},{"id":"adriana-osuna-eternals","n":"Adriana Osuna","t":"Eternals"},{"id":"ivana-halconas-yellow","n":"Ivana","t":"Halconas Yellow"},{"id":"britanny-halconas-black","n":"Britanny","t":"Halconas Black"},{"id":"nunez-linces","n":"Nunez","t":"Linces"},{"id":"hally-hunters","n":"Hally","t":"Hunters"},{"id":"montoya-redskins","n":"Montoya","t":"Redskins"}],"WR":[{"id":"melany-morales-halconas-yellow","n":"Melany Morales","t":"Halconas Yellow"},{"id":"torres-linces","n":"Torres","t":"Linces"},{"id":"susan-juarez-halconas-yellow","n":"Susan Juarez","t":"Halconas Yellow"},{"id":"nicole-hunters","n":"Nicole","t":"Hunters"},{"id":"karla-hijar-eternals","n":"Karla Hijar","t":"Eternals"},{"id":"aynora-gomezluna-eternals","n":"Aynora Gomezluna","t":"Eternals"},{"id":"ivana-moreno-halconas-yellow","n":"Ivana Moreno","t":"Halconas Yellow"},{"id":"amayrany-black-panters","n":"Amayrany","t":"Black Panters"},{"id":"miranda-hunters","n":"Miranda","t":"Hunters"},{"id":"marilin-aztecas","n":"Marilin","t":"Aztecas"},{"id":"fatima-black-panters","n":"Fatima","t":"Black Panters"},{"id":"ana-pau-redskins","n":"Ana Pau","t":"Redskins"},{"id":"nahomi-redskins","n":"Nahomi","t":"Redskins"},{"id":"karina-eternals","n":"Karina","t":"Eternals"}],"CB":[{"id":"emili-murata-halconas-yellow","n":"Emili Murata","t":"Halconas Yellow"},{"id":"rebecca-osuna-black-panters","n":"Rebecca Osuna","t":"Black Panters"},{"id":"dafne-black-panters","n":"Dafne","t":"Black Panters"},{"id":"esmeralda-aztecas","n":"Esmeralda","t":"Aztecas"},{"id":"scarlet-aztecas","n":"Scarlet","t":"Aztecas"},{"id":"alejandra-banuelos-hunters","n":"Alejandra Bañuelos","t":"Hunters"},{"id":"yeimi-payan-black-panters","n":"Yeimi Payan","t":"Black Panters"},{"id":"valeria-redskins","n":"Valeria","t":"Redskins"},{"id":"zoe-sandoval-halcones-black","n":"Zoe Sandoval","t":"Halcones Black"},{"id":"osuna-linces","n":"Osuna","t":"Linces"},{"id":"melanie-linces","n":"Melanie","t":"Linces"}]}},{"id":"u18","name":"U18","accent":"#4FBF8F","pos":{"QB":[{"id":"arleth-halcones","n":"Arleth","t":"Halcones"},{"id":"arianne-eternals","n":"Arianne","t":"Eternals"},{"id":"maria-jose-cetis","n":"Maria Jose","t":"Cetis"},{"id":"emili-panteras","n":"Emili","t":"Panteras"},{"id":"mia-linces","n":"Mia","t":"Linces"},{"id":"dayana-aztecas","n":"Dayana","t":"Aztecas"},{"id":"fernanda-redskins","n":"Fernanda","t":"Redskins"}],"WR":[{"id":"lia-panteras","n":"Lia","t":"Panteras"},{"id":"erika-cetis","n":"Erika","t":"Cetis"},{"id":"valeria-rodriguez-halcones","n":"Valeria Rodriguez","t":"Halcones"},{"id":"maria-jose-halcones","n":"Maria Jose","t":"Halcones"},{"id":"marissa-halcones","n":"Marissa","t":"Halcones"},{"id":"alisson-cetis","n":"Alisson","t":"Cetis"},{"id":"dayanna-eternals-black","n":"Dayanna","t":"Eternals Black"},{"id":"ximena-avengers","n":"Ximena","t":"Avengers"},{"id":"danna-halcones","n":"Danna","t":"Halcones"},{"id":"yamileth-avengers","n":"Yamileth","t":"Avengers"},{"id":"nataly-panteras","n":"Nataly","t":"Panteras"},{"id":"meredy-pink","n":"Meredy","t":"Pink"},{"id":"romina-redskins","n":"Romina","t":"Redskins"},{"id":"karen-cetis","n":"Karen","t":"Cetis"}],"CB":[{"id":"priscila-aztecas","n":"Priscila","t":"Aztecas"},{"id":"lorena-pink","n":"Lorena","t":"Pink"},{"id":"aliya-halcones","n":"Aliya","t":"Halcones"},{"id":"estephania-aztecas","n":"Estephania","t":"Aztecas"},{"id":"lidia-aztecas","n":"Lidia","t":"Aztecas"},{"id":"danna-cetis","n":"Danna","t":"Cetis"},{"id":"natali-panteras","n":"Natali","t":"Panteras"},{"id":"rominna-redskins","n":"Rominna","t":"Redskins"},{"id":"renata-gonzalez-redskins","n":"Renata Gonzalez","t":"Redskins"},{"id":"yulianna-eternalitas","n":"Yulianna","t":"Eternalitas"},{"id":"nicole-pink","n":"Nicole","t":"Pink"},{"id":"sofia-black-panters","n":"Sofia","t":"Black Panters"}]}},{"id":"silver-femenil","name":"Silver Femenil","accent":"#FFC93C","pos":{"QB":[{"id":"carol-g-aztecas","n":"Carol G.","t":"Aztecas"},{"id":"leila-upsin","n":"Leila","t":"Upsin"},{"id":"joshelin-linces","n":"Joshelin","t":"Linces"},{"id":"dania-hunters","n":"Dania","t":"Hunters"},{"id":"francia-eternals","n":"Francia","t":"Eternals"},{"id":"darlene-hunters","n":"Darlene","t":"Hunters"}],"WR":[{"id":"nancy-aztecas","n":"Nancy","t":"Aztecas"},{"id":"yessica-upsin","n":"Yessica","t":"Upsin"},{"id":"frida-upsin","n":"Frida","t":"Upsin"},{"id":"meli-hunters","n":"Meli","t":"Hunters"},{"id":"stephanie-aztecas","n":"Stephanie","t":"Aztecas"},{"id":"cristina-aztecas","n":"Cristina","t":"Aztecas"},{"id":"sayra-hunters","n":"Sayra","t":"Hunters"},{"id":"darlene-hunters","n":"Darlene","t":"Hunters"},{"id":"mia-halcones","n":"Mia","t":"Halcones"},{"id":"lizarraga-linces","n":"Lizarraga","t":"Linces"},{"id":"meredy-eternals","n":"Meredy","t":"Eternals"},{"id":"alvarado-linces","n":"Alvarado","t":"Linces"},{"id":"peralta-linces","n":"Peralta","t":"Linces"},{"id":"andrea-eternals","n":"Andrea","t":"Eternals"}],"CB":[{"id":"lamia-linces","n":"Lamia","t":"Linces"},{"id":"elisa-farber-aztecas","n":"Elisa Farber","t":"Aztecas"},{"id":"victoria-aztecas","n":"Victoria","t":"Aztecas"},{"id":"michelle-eternals","n":"Michelle","t":"Eternals"},{"id":"sofia-black-panters","n":"Sofia","t":"Black Panters"},{"id":"paulina-black-panters","n":"Paulina","t":"Black Panters"},{"id":"rochin-linces","n":"Rochin","t":"Linces"},{"id":"maydian-black-panters","n":"Maydian","t":"Black Panters"},{"id":"marina-hunters","n":"Marina","t":"Hunters"},{"id":"vanessa-eternals","n":"Vanessa","t":"Eternals"},{"id":"lizbeth-upsin","n":"Lizbeth","t":"Upsin"}]}},{"id":"golden-femenil","name":"Golden Femenil","accent":"#FF9645","pos":{"QB":[{"id":"viri-hunters","n":"Viri","t":"Hunters"},{"id":"vanessa-halcones","n":"Vanessa","t":"Halcones"},{"id":"nahomi-ozma-kappa","n":"Nahomi","t":"Ozma Kappa"},{"id":"chio-redskins","n":"Chio","t":"Redskins"},{"id":"alejandra-blits","n":"Alejandra","t":"Blits"}],"WR":[{"id":"andy-hunters","n":"Andy","t":"Hunters"},{"id":"lopez-hunters","n":"Lopez","t":"Hunters"},{"id":"fernanda-halcones","n":"Fernanda","t":"Halcones"},{"id":"ana-carolina-blits","n":"Ana Carolina","t":"Blits"},{"id":"samantha-black-panters","n":"Samantha","t":"Black Panters"},{"id":"rubi-redskins","n":"Rubi","t":"Redskins"},{"id":"paulina-ozma-kappa","n":"Paulina","t":"Ozma Kappa"},{"id":"gaby-hunters","n":"Gaby","t":"Hunters"},{"id":"ximena-chavez-blits","n":"Ximena Chavez","t":"Blits"},{"id":"nahomi-blits","n":"Nahomi","t":"Blits"},{"id":"ximena-halcones","n":"Ximena","t":"Halcones"}],"CB":[{"id":"anais-halcones","n":"Anais","t":"Halcones"},{"id":"ximena-diaz-blits","n":"Ximena Diaz","t":"Blits"},{"id":"karely-halcones","n":"Karely","t":"Halcones"},{"id":"citlali-ozma-kappa","n":"Citlali","t":"Ozma Kappa"},{"id":"arlette-flores-halcones","n":"Arlette Flores","t":"Halcones"},{"id":"juseiri-ozma-kappa","n":"Juseiri","t":"Ozma Kappa"},{"id":"abigail-black-panters","n":"Abigail","t":"Black Panters"},{"id":"luna-halcones","n":"Luna","t":"Halcones"},{"id":"pixie-hunters","n":"Pixie","t":"Hunters"},{"id":"carolina-redskins","n":"Carolina","t":"Redskins"},{"id":"mafer-hunters","n":"Mafer","t":"Hunters"}]}},{"id":"varonil","name":"Varonil","accent":"#e8447a","pos":{"QB":[{"id":"jair-pieles-rojas","n":"Jair","t":"Pieles Rojas"},{"id":"marlon-jaibas","n":"Marlon","t":"Jaibas"},{"id":"daniel-caballeros","n":"Daniel","t":"Caballeros"},{"id":"roberto-redskins","n":"Roberto","t":"Redskins"},{"id":"iker-aztecas","n":"Iker","t":"Aztecas"},{"id":"dostor-hunters","n":"Dostor","t":"Hunters"},{"id":"palomera-panteras","n":"Palomera","t":"Panteras"},{"id":"alfonzo-arrolladora","n":"Alfonzo","t":"Arrolladora"}],"WR":[{"id":"joshua-pieles-rojas","n":"Joshua","t":"Pieles Rojas"},{"id":"ramon-jaibas","n":"Ramon","t":"Jaibas"},{"id":"gabriel-caballeros","n":"Gabriel","t":"Caballeros"},{"id":"diego-jaibas","n":"Diego","t":"Jaibas"},{"id":"jonatan-pieles-rojas","n":"Jonatan","t":"Pieles Rojas"},{"id":"jesus-pieles-rojas","n":"Jesus","t":"Pieles Rojas"},{"id":"kelvin-pieles-rojas","n":"Kelvin","t":"Pieles Rojas"},{"id":"pulido-jaibas","n":"Pulido","t":"Jaibas"},{"id":"jazbek-hunters","n":"Jazbek","t":"Hunters"},{"id":"edson-arrolladora","n":"Edson","t":"Arrolladora"},{"id":"kevin-arrolladora","n":"Kevin","t":"Arrolladora"},{"id":"luis-aztecas","n":"Luis","t":"Aztecas"},{"id":"diego-panteras","n":"Diego","t":"Panteras"},{"id":"gabriel-redskins","n":"Gabriel","t":"Redskins"},{"id":"yisus-hunters","n":"Yisus","t":"Hunters"},{"id":"axel-panteras","n":"Axel","t":"Panteras"}],"CB":[{"id":"aaron-caballeros","n":"Aaron","t":"Caballeros"},{"id":"jose-amedh-redskins","n":"Jose Amedh","t":"Redskins"},{"id":"mazorra-jaibas","n":"Mazorra","t":"Jaibas"},{"id":"medina-aztecas","n":"Medina","t":"Aztecas"},{"id":"nestor-aztecas","n":"Nestor","t":"Aztecas"},{"id":"burgara-linces","n":"Burgara","t":"Linces"},{"id":"tete-panteras","n":"Tete","t":"Panteras"},{"id":"juan-diego-caballeros","n":"Juan Diego","t":"Caballeros"},{"id":"tavo-arrolladora","n":"Tavo","t":"Arrolladora"},{"id":"luis-arrolladora","n":"Luis","t":"Arrolladora"},{"id":"pedro-jaibas","n":"Pedro","t":"Jaibas"}]}}];
         var PB_POS = [{ k: 'QB', lbl: 'Quarterback' }, { k: 'WR', lbl: 'Receptor' }, { k: 'CB', lbl: 'Cornerback' }];
+        var PB_TOP = { QB: 2, WR: 8, CB: 8 };           /* seleccionados por categoría */
         var PROBOWL_COL = 'probowl_votes';
-        var proState = { picks: {}, sending: false, results: null, loadingRes: false, resErr: '', showAll: false, picker: null };
-        var _pbMemId = null;
+        /* 5 oct 2026, 10:00 pm Mazatlán (UTC-7) = 6 oct 05:00 UTC. Debe coincidir con las reglas de Firestore. */
+        var PROBOWL_CLOSE = Date.UTC(2026, 9, 6, 5, 0, 0);
+        var PROBOWL_SHOW = PROBOWL_CLOSE + 60000;       /* 10:01 pm: se muestran resultados */
+        var proState = { picks: {}, sending: false, results: null, loadingRes: false, resErr: '', showAll: false, picker: null, final: null, finalLoading: false, finalErr: '', resCat: PROBOWL_NOMS[0].id };
+        var _pbMemId = null, _pbTimer = null;
+
+        function pbPhase() { var n = Date.now(); return n >= PROBOWL_SHOW ? 'results' : (n >= PROBOWL_CLOSE ? 'waiting' : 'open'); }
+        function pbHomeSub() {
+            var p = pbPhase();
+            return p === 'open' ? 'Vota hasta el 5 de octubre · 10:00 pm' : (p === 'waiting' ? 'Votaciones cerradas · resultados 10:01 pm' : 'Conoce a los seleccionados para jugar');
+        }
+        /* vuelve a dibujar la pantalla justo al cierre y a las 10:01 */
+        function pbSchedule() {
+            if (_pbTimer) { clearTimeout(_pbTimer); _pbTimer = null; }
+            var now = Date.now(), next = now < PROBOWL_CLOSE ? PROBOWL_CLOSE : (now < PROBOWL_SHOW ? PROBOWL_SHOW : 0);
+            if (!next) return;
+            _pbTimer = setTimeout(function () { _pbTimer = null; if (route()[0] === 'probowl') render(); }, next - now + 300);
+        }
+        function pbDeadlineHtml() {
+            return '<div class="pb-deadline">' + IC.cal + '<span>Las votaciones cierran el 5 de octubre a las 10:00 pm (hora de Mazatlán)</span></div>';
+        }
 
         function pbToday() {
             var d = new Date();
@@ -4943,22 +4982,34 @@
         function pbAv(name) { return '<div class="jersey" style="background:#0E6354;color:#FFC93C">' + esc(initials(name)) + '</div>'; }
 
         function renderProBowl() {
+            pbSchedule();
+            var phase = pbPhase();
             var html = tbHtml('Pro Bowl', { back: true, sub: 'Juego de Estrellas' }) + '<div class="content">' + adminBar();
-            if (ADMIN) html += pbResultsHtml() + '<h2 class="section-title pb-sep">Boleta de votación</h2>';
-            else html += '<p class="eyebrow">Votaciones</p><h2 class="section-title" style="margin-top:0">Juego de Estrellas</h2>';
-            return html + pbBallotHtml() + '</div>' + nav('home');
+            if (phase === 'results') {
+                html += pbFinalHtml();
+            } else {
+                if (ADMIN) html += pbResultsHtml() + '<h2 class="section-title pb-sep">Boleta de votación</h2>';
+                else html += '<p class="eyebrow">Votaciones</p><h2 class="section-title" style="margin-top:0">Juego de Estrellas</h2>';
+                html += pbBallotHtml();
+            }
+            return html + '</div>' + nav('home');
         }
 
         function pbBallotHtml() {
+            var phase = pbPhase();
+            if (phase !== 'open') {
+                return '<div class="pb-done"><div class="pb-done-ic" style="background:var(--green)">' + IC.lock + '</div><h3>Votaciones cerradas</h3>' +
+                    '<p>Gracias por participar. Los resultados y los jugadores seleccionados se publican a las 10:01 pm.</p></div>';
+            }
             if (pbVotedToday()) {
                 var l = pbLast();
                 var sum = (l.picks || []).map(function (x) { return '<div><span>' + esc(x.cat) + ' · ' + esc(x.pos) + '</span><b>' + esc(x.player) + '</b></div>'; }).join('');
-                return '<div class="pb-done"><div class="pb-done-ic">' + IC.check + '</div><h3>¡Gracias por votar!</h3>' +
-                    '<p>Tu voto de hoy ya quedó registrado. Puedes volver a votar mañana.</p>' +
+                return pbDeadlineHtml() + '<div class="pb-done"><div class="pb-done-ic">' + IC.check + '</div><h3>¡Gracias por votar!</h3>' +
+                    '<p>Tu voto de hoy ya quedó registrado. Puedes volver a votar mañana, mientras sigan abiertas las votaciones.</p>' +
                     (sum ? '<div class="pb-sum">' + sum + '</div>' : '') + '</div>';
             }
             var total = pbSlots().length, done = pbDoneCount(), all = done === total;
-            var html = '<p class="blurb">Elige a tu <b>QB, WR y CB</b> favoritos de cada categoría para el Juego de Estrellas. Debes completar <b>todas las posiciones</b> para poder enviar tu voto. Solo puedes votar <b>una vez al día</b>.</p>' +
+            var html = pbDeadlineHtml() + '<p class="blurb">Elige a tu <b>QB, WR y CB</b> favoritos de cada categoría para el Juego de Estrellas. Debes completar <b>todas las posiciones</b> para poder enviar tu voto. Solo puedes votar <b>una vez al día</b>.</p>' +
                 '<div class="pb-progress"><div class="pb-bar"><i style="width:' + Math.round(done / total * 100) + '%"></i></div><div class="pb-count">' + done + ' / ' + total + '</div></div>';
             PROBOWL_NOMS.forEach(function (c) {
                 var got = 0, rows = '';
@@ -4981,6 +5032,7 @@
 
         /* ── selector (modal) ── */
         function pbOpenPicker(catId, pos) {
+            if (pbPhase() !== 'open') { render(); return; }
             var c = pbCat(catId); if (!c) return;
             proState.picker = { cat: catId, pos: pos };
             var lbl = PB_POS.filter(function (p) { return p.k === pos; })[0];
@@ -5011,6 +5063,7 @@
         /* ── envío ── */
         async function pbSubmit() {
             if (proState.sending) return;
+            if (pbPhase() !== 'open') { toast('Las votaciones ya cerraron'); render(); return; }
             if (pbVotedToday()) { render(); return; }
             var missing = pbSlots().length - pbDoneCount();
             if (missing) { toast('Te falta' + (missing === 1 ? '' : 'n') + ' ' + missing + (missing === 1 ? ' posición' : ' posiciones') + ' por elegir'); return; }
@@ -5034,23 +5087,33 @@
             proState.sending = false; render();
         }
 
-        /* ── resultados (solo admin) ── */
+        /* ── conteo ── */
+        function pbAggregate(snap) {
+            var total = 0, todayN = 0, counts = {}, today = pbToday();
+            snap.forEach(function (d) {
+                var v = d.data(); if (v.v !== 2) return;
+                total++; if (v.date === today) todayN++;
+                (v.picks || []).forEach(function (x) {
+                    var k = x.catId + '_' + x.pos, m = counts[k] = counts[k] || {};
+                    m[x.id] = (m[x.id] || 0) + 1;
+                });
+            });
+            return { total: total, today: todayN, counts: counts };
+        }
+        /* todos los nominados de una posición, ordenados por votos */
+        function pbRows(c, pos, counts) {
+            var m = (counts || {})[c.id + '_' + pos] || {};
+            return (c.pos[pos] || []).map(function (n) { return { id: n.id, name: n.n, team: n.t, n: m[n.id] || 0 }; })
+                .sort(function (a, b) { return b.n - a.n || a.name.localeCompare(b.name); });
+        }
+
+        /* ── resultados en vivo (solo admin, antes de las 10:01) ── */
         async function pbLoadResults() {
             if (proState.loadingRes || !window._db) return;
             proState.loadingRes = true; proState.resErr = ''; render();
             try {
                 var snap = await window._db.collection(PROBOWL_COL).get();
-                var today = pbToday(), total = 0, todayN = 0, counts = {};
-                snap.forEach(function (d) {
-                    var v = d.data(); if (v.v !== 2) return;
-                    total++; if (v.date === today) todayN++;
-                    (v.picks || []).forEach(function (x) {
-                        var k = pbKey(x.catId, x.pos), m = counts[k] = counts[k] || {};
-                        var e = m[x.id] = m[x.id] || { id: x.id, n: 0, name: x.name, team: x.team };
-                        e.n++;
-                    });
-                });
-                proState.results = { total: total, today: todayN, counts: counts };
+                proState.results = pbAggregate(snap);
             } catch (e) {
                 console.error('Pro Bowl resultados:', e);
                 proState.resErr = 'No se pudieron leer los votos. Revisa las reglas de Firestore para la colección "' + PROBOWL_COL + '".';
@@ -5058,7 +5121,7 @@
             proState.loadingRes = false; render();
         }
         function pbResultsHtml() {
-            var head = '<div class="row-between"><h2 class="section-title">Resultados</h2><button class="pb-refresh" data-action="pb-refresh">Actualizar</button></div>';
+            var head = '<div class="row-between"><h2 class="section-title">Resultados en vivo</h2><button class="pb-refresh" data-action="pb-refresh">Actualizar</button></div>';
             if (proState.resErr) return head + '<div class="empty"><p>' + esc(proState.resErr) + '</p></div>';
             var r = proState.results; if (!r) return head + '<div class="empty"><p>Cargando votos…</p></div>';
             var html = head + '<div class="pb-stats"><div class="pb-stat"><b>' + r.total + '</b><span>Votos totales</span></div><div class="pb-stat"><b>' + r.today + '</b><span>Votos hoy</span></div></div>';
@@ -5067,11 +5130,7 @@
             PROBOWL_NOMS.forEach(function (c) {
                 html += '<div class="standings-cat-hdr"><span class="standings-dot" style="background:' + c.accent + '"></span>' + esc(c.name) + '</div>';
                 PB_POS.forEach(function (p) {
-                    var noms = c.pos[p.k] || []; if (!noms.length) return;
-                    var m = r.counts[pbKey(c.id, p.k)] || {}, list = [], known = {};
-                    noms.forEach(function (n) { known[n.id] = 1; list.push({ id: n.id, name: n.n, team: n.t, n: m[n.id] ? m[n.id].n : 0 }); });
-                    Object.keys(m).forEach(function (id) { if (!known[id]) list.push({ id: id, name: m[id].name, team: m[id].team, n: m[id].n }); });
-                    list.sort(function (a, b) { return b.n - a.n || a.name.localeCompare(b.name); });
+                    var list = pbRows(c, p.k, r.counts); if (!list.length) return;
                     var tot = list.reduce(function (s, x) { return s + x.n; }, 0);
                     var shown = proState.showAll ? list : list.filter(function (x) { return x.n > 0; }).slice(0, 5);
                     html += '<p class="eyebrow" style="margin:10px 0 6px">' + p.k + ' · ' + p.lbl + '</p>';
@@ -5084,6 +5143,76 @@
                             '<div class="pb-res-bar"><i style="width:' + Math.round(x.n / top * 100) + '%"></i></div></div>' +
                             '<div class="rank-val">' + x.n + '<small>' + (x.n === 1 ? 'voto' : 'votos') + '</small></div></div>';
                     });
+                });
+            });
+            return html;
+        }
+
+        /* ── resultados finales (públicos, a partir de las 10:01 pm) ──
+           Se leen de UN documento (probowl_results/final). Si todavía no existe, el primer
+           dispositivo que llegue cuenta los votos y lo guarda; los demás solo leen ese documento. */
+        async function pbLoadFinal() {
+            if (proState.finalLoading || !window._db) return;
+            proState.finalLoading = true; proState.finalErr = ''; render();
+            try {
+                var ref = window._db.collection('probowl_results').doc('final');
+                var snap = await ref.get();
+                if (!snap.exists && !ADMIN) {
+                    /* espera aleatoria para que no todos cuenten los votos al mismo tiempo */
+                    await new Promise(function (r) { setTimeout(r, 2000 + Math.random() * 10000); });
+                    snap = await ref.get();
+                }
+                if (snap.exists) {
+                    proState.final = snap.data();
+                } else {
+                    var votes = await window._db.collection(PROBOWL_COL).get();
+                    var ag = pbAggregate(votes);
+                    proState.final = { v: 2, total: ag.total, counts: ag.counts, computedAt: Date.now() };
+                    try { await ref.set(proState.final); } catch (e) { console.warn('No se pudo guardar el resultado final', e); }
+                }
+            } catch (e) {
+                console.error('Pro Bowl final:', e);
+                proState.finalErr = 'No se pudieron cargar los resultados. Revisa tu conexión e intenta de nuevo.';
+            }
+            proState.finalLoading = false; render();
+        }
+        function pbFinalHtml() {
+            var head = '<p class="eyebrow">Resultados finales</p><h2 class="section-title" style="margin-top:0">Juego de Estrellas</h2>';
+            if (proState.finalErr) return head + '<div class="empty"><p>' + esc(proState.finalErr) + '</p></div><button class="btn btn-p pb-send" data-action="pb-retry">Reintentar</button>';
+            var f = proState.final;
+            if (!f) return head + '<div class="empty"><p>Cargando resultados…</p></div>';
+            /* decide quién queda seleccionado en cada categoría y posición */
+            var picked = 0, blocks = [];
+            PROBOWL_NOMS.forEach(function (c) {
+                PB_POS.forEach(function (p) {
+                    var rows = pbRows(c, p.k, f.counts); if (!rows.length) return;
+                    var N = PB_TOP[p.k], cut = rows[Math.min(N, rows.length) - 1].n;
+                    var tie = cut > 0 && rows.length > N && rows[N].n === cut;        /* empate por el último lugar */
+                    rows.forEach(function (x, i) {
+                        x.st = (x.n > 0 && i < N && !(tie && x.n === cut)) ? 'sel' : ((tie && x.n === cut) ? 'tie' : 'out');
+                        if (x.st === 'sel') picked++;
+                    });
+                    blocks.push({ c: c, p: p, rows: rows, N: N, tie: tie });
+                });
+            });
+            var html = head + '<div class="pb-stats"><div class="pb-stat"><b>' + (f.total || 0) + '</b><span>Votos totales</span></div><div class="pb-stat"><b>' + picked + '</b><span>Seleccionados</span></div></div>' +
+                '<p class="blurb">Los jugadores en <b style="color:#14693A">verde</b> quedaron seleccionados para jugar el Pro Bowl; los demás, en <b style="color:#B02A2A">rojo</b>.</p>';
+            var lastCat = null;
+            blocks.forEach(function (b) {
+                if (b.c.id !== lastCat) {
+                    lastCat = b.c.id;
+                    html += '<div class="standings-cat-hdr"><span class="standings-dot" style="background:' + b.c.accent + '"></span>' + esc(b.c.name) + '</div>';
+                }
+                html += '<p class="eyebrow" style="margin:10px 0 6px">' + b.p.k + ' · ' + b.p.lbl + ' · se seleccionan ' + b.N + '</p>';
+                if (b.tie) html += '<p class="field-hint" style="margin:0 0 6px">Hay empate por el último lugar: los jugadores en ámbar tienen los mismos votos y falta definirlo.</p>';
+                var tot = b.rows.reduce(function (s, x) { return s + x.n; }, 0), top = b.rows[0].n || 1;
+                b.rows.forEach(function (x, i) {
+                    var rc = x.n > 0 ? (i === 0 ? 'r1' : i === 1 ? 'r2' : i === 2 ? 'r3' : '') : '';
+                    html += '<div class="rank-row pb-r ' + x.st + '"><div class="rank-num ' + rc + '">' + (i + 1) + '</div>' + pbAv(x.name) +
+                        '<div class="rank-info"><h4>' + esc(x.name) + '</h4><span>' + esc(x.team) + (tot ? ' · ' + Math.round(x.n / tot * 100) + '%' : '') + '</span>' +
+                        (x.st === 'sel' ? '<div><span class="pb-tag">Seleccionado para jugar</span></div>' : (x.st === 'tie' ? '<div><span class="pb-tag tie">Empate</span></div>' : '')) +
+                        '<div class="pb-res-bar"><i style="width:' + Math.round(x.n / top * 100) + '%"></i></div></div>' +
+                        '<div class="rank-val">' + x.n + '<small>' + (x.n === 1 ? 'voto' : 'votos') + '</small></div></div>';
                 });
             });
             return html;
@@ -5109,6 +5238,8 @@
             if (a === 'pb-pick') { pbPick(ds.cat, ds.pos, ds.id); return; }
             if (a === 'pb-send') { pbSubmit(); return; }
             if (a === 'pb-all') { proState.showAll = !proState.showAll; render(); return; }
+            if (a === 'pb-cat') { proState.resCat = ds.id; render(); return; }
+            if (a === 'pb-retry') { proState.finalErr = ''; pbLoadFinal(); return; }
             if (a === 'pb-refresh') { proState.results = null; proState.resErr = ''; pbLoadResults(); return; }
             if (a === 'edit-cat') { showEditCatModal(ds.id); return; }
             if (a === 'edit-team') { showEditTeamModal(ds.id); return; }
