@@ -1277,6 +1277,10 @@
             font-weight: 800 !important;
         }
 
+        th.stand-g {
+            color: #6EE7A0 !important;
+        }
+
         .stand-p {
             color: var(--danger) !important;
         }
@@ -2736,6 +2740,13 @@
                                 });
                             }
 
+                            /* 7b. Partidos borrados en el admin (incluye los que vienen en el código) */
+                            if (remote.deletedMatches && remote.deletedMatches.length) {
+                                var del = {}; remote.deletedMatches.forEach(function (id) { del[id] = 1; });
+                                baseData.deletedMatches = remote.deletedMatches.slice();
+                                baseData.schedule.jornadas = baseData.schedule.jornadas.filter(function (m) { return !del[m.id]; });
+                            }
+
                             /* 8. Campeones: unión por id */
                             if (remote.champions) {
                                 var champById = {};
@@ -2853,6 +2864,7 @@
 
                     var payload = {
                         torneo: TORNEO,
+                        deletedMatches: DATA.deletedMatches || [],
                         schedule: schedule, playerStats: playerStats, teamRecords: teamOverrides, teamOverrides: teamOverrides,
                         teams: teamsMerged, newTeams: newTeams, playerOverrides: playerOverrides, newPlayers: newPlayers,
                         champions: champions, categoryOverrides: categoryOverrides, updatedAt: Date.now()
@@ -3428,6 +3440,8 @@
             document.getElementById('b-d').onclick = async function () {
                 if (!confirm('¿Eliminar este partido?')) return;
                 DATA.schedule.jornadas = DATA.schedule.jornadas.filter(function (x) { return x.id !== matchId; });
+                DATA.deletedMatches = DATA.deletedMatches || [];
+                if (DATA.deletedMatches.indexOf(matchId) < 0) DATA.deletedMatches.push(matchId);
                 closeModal(); await persist(); render(); toast('Partido eliminado');
             };
         }
