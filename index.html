@@ -2405,6 +2405,22 @@
            el archivo desplegado no lo tenga todavía "de fábrica". */
         function stripBlob(v) { return (typeof v === 'string' && v.indexOf('data:') === 0) ? '' : v; }
 
+        /* Une campeones de Firestore sobre la lista local (misma lógica que el admin usa al guardar). */
+        function mergeChampions(base, list) {
+            var byId = {};
+            (base.champions || []).forEach(function (c) { byId[c.id] = c; });
+            (list || []).forEach(function (rc) {
+                var lc = byId[rc.id];
+                if (lc) {
+                    lc.team = rc.team || lc.team; lc.runnerUp = rc.runnerUp != null ? rc.runnerUp : lc.runnerUp; lc.score = rc.score != null ? rc.score : lc.score;
+                    if (rc.photo) lc.photo = rc.photo;
+                    lc.season = rc.season || lc.season; lc.catId = rc.catId != null ? rc.catId : lc.catId;
+                } else {
+                    (base.champions = base.champions || []).push({ id: rc.id, catId: rc.catId, season: rc.season, team: rc.team, runnerUp: rc.runnerUp || '', score: rc.score || '', photo: rc.photo || '' });
+                }
+            });
+        }
+
         async function loadData() {
             return new Promise(function (resolve) {
                 var baseData = generateLeague();
@@ -2595,20 +2611,19 @@
                             }
 
                             console.log('Datos cargados desde Firestore');
-                            if (!settled) { settled = true; clearTimeout(timeoutId); resolve(baseData); }
-                            return;
+                            if (remote.champMigrated) {
+                                baseData._champsOk = true;
+                                if (!settled) { settled = true; clearTimeout(timeoutId); resolve(baseData); }
+                                return;
+                            }
                         }
-                        /* Torneo nuevo sin guardar todavía: solo conservamos el historial de
-                           campeones del documento anterior (nada de equipos, jugadores ni jornadas). */
+                        /* Historial de campeones del torneo anterior (documento OLD_DATA_DOC): incluye
+                           todo lo editado en modo admin antes del reinicio. Se aplica hasta que el
+                           documento nuevo quede guardado con los campeones ya migrados. */
                         return window._db.collection('flagmaz').doc(OLD_DATA_DOC).get().then(function (oldSnap) {
-                            var oc = oldSnap.exists ? (oldSnap.data().champions || []) : [];
-                            var have = {};
-                            (baseData.champions || []).forEach(function (c) { have[c.id] = c; });
-                            oc.forEach(function (rc) {
-                                if (have[rc.id]) { if (rc.photo) have[rc.id].photo = rc.photo; return; }
-                                (baseData.champions = baseData.champions || []).push({ id: rc.id, catId: rc.catId, season: rc.season, team: rc.team, runnerUp: rc.runnerUp || '', score: rc.score || '', photo: rc.photo || '' });
-                            });
-                        }).catch(function () { }).then(function () {
+                            if (oldSnap.exists) mergeChampions(baseData, oldSnap.data().champions);
+                            baseData._champsOk = true;
+                        }).catch(function (e) { console.warn('No se pudo leer campeones anteriores', e); }).then(function () {
                             if (!settled) { settled = true; clearTimeout(timeoutId); resolve(baseData); }
                         });
                     })
@@ -2702,7 +2717,8 @@
                         {
                             schedule: schedule, playerStats: playerStats, teamRecords: teamOverrides, teamOverrides: teamOverrides,
                             teams: teamsMerged, newTeams: newTeams, playerOverrides: playerOverrides, newPlayers: newPlayers,
-                            champions: champions, categoryOverrides: categoryOverrides, updatedAt: Date.now()
+                            champions: champions, categoryOverrides: categoryOverrides, updatedAt: Date.now(),
+                            champMigrated: !!DATA._champsOk
                         },
                         { merge: true }
                     );
