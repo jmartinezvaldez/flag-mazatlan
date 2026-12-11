@@ -2232,9 +2232,12 @@
         'use strict';
         var ADMIN_PIN = '1995';
         var STORAGE_KEY = 'flagmzt-v88';
-        /* Documento de Firestore del torneo actual. El documento anterior ('data') queda como respaldo. */
-        var DATA_DOC = 'data-t2';
-        var OLD_DATA_DOC = 'data';
+        /* Documento de Firestore (las reglas solo permiten flagmaz/data).
+           TORNEO marca el torneo actual: mientras el documento no lo tenga, solo se leen
+           sus campeones; al primer guardado se reemplaza y el torneo anterior queda
+           respaldado dentro del mismo documento en "archivoTorneoAnterior". */
+        var DATA_DOC = 'data';
+        var TORNEO = 't2';
         var DATA = null, ADMIN = false;
         var IDX = { teams: {}, players: {}, search: [] };
         var rankState = { tab: 'players', stat: 'tdp', catFilter: 'all' };
@@ -2453,6 +2456,13 @@
                 }, 8000);
                 window._db.collection('flagmaz').doc(DATA_DOC).get()
                     .then(function (snap) {
+                        if (snap.exists && snap.data().torneo !== TORNEO) {
+                            /* Documento del torneo anterior: solo conservamos el historial de campeones. */
+                            mergeChampions(baseData, snap.data().champions);
+                            baseData._champsOk = true;
+                            if (!settled) { settled = true; clearTimeout(timeoutId); resolve(baseData); }
+                            return;
+                        }
                         if (snap.exists) {
                             var remote = snap.data();
 
@@ -2623,21 +2633,9 @@
                             }
 
                             console.log('Datos cargados desde Firestore');
-                            if (remote.champMigrated) {
-                                baseData._champsOk = true;
-                                if (!settled) { settled = true; clearTimeout(timeoutId); resolve(baseData); }
-                                return;
-                            }
                         }
-                        /* Historial de campeones del torneo anterior (documento OLD_DATA_DOC): incluye
-                           todo lo editado en modo admin antes del reinicio. Se aplica hasta que el
-                           documento nuevo quede guardado con los campeones ya migrados. */
-                        return window._db.collection('flagmaz').doc(OLD_DATA_DOC).get().then(function (oldSnap) {
-                            if (oldSnap.exists) mergeChampions(baseData, oldSnap.data().champions);
-                            baseData._champsOk = true;
-                        }).catch(function (e) { console.warn('No se pudo leer campeones anteriores', e); }).then(function () {
-                            if (!settled) { settled = true; clearTimeout(timeoutId); resolve(baseData); }
-                        });
+                        baseData._champsOk = true;
+                        if (!settled) { settled = true; clearTimeout(timeoutId); resolve(baseData); }
                     })
                     .catch(function (e) {
                         console.warn('Error Firestore:', e);
@@ -2718,22 +2716,34 @@
                        no lo combina por clave. Por eso primero leemos lo que ya hay y sólo
                        sobreescribimos las claves que tocamos aquí — así nunca se borra un
                        equipo que exista en Firestore pero no esté (todavía) en este código. */
-                    var existingTeams = {};
-                    try {
-                        var curSnap = await window._db.collection('flagmaz').doc(DATA_DOC).get();
-                        if (curSnap.exists && curSnap.data().teams) existingTeams = curSnap.data().teams;
-                    } catch (e) { }
+                    var existingTeams = {}, curData = null;
+                    var curSnap = await window._db.collection('flagmaz').doc(DATA_DOC).get();
+                    if (curSnap.exists) curData = curSnap.data();
+                    var esTorneoNuevo = !curData || curData.torneo !== TORNEO;
+                    if (!esTorneoNuevo && curData.teams) existingTeams = curData.teams;
+                    if (esTorneoNuevo && curData) {
+                        /* primer guardado del torneo nuevo: no perder campeones agregados en el admin */
+                        mergeChampions(DATA, curData.champions);
+                        champions = (DATA.champions || []).map(function (c) {
+                            return { id: c.id, catId: c.catId, season: c.season, team: c.team, runnerUp: c.runnerUp || '', score: c.score || '', photo: stripBlob(c.photo || '') };
+                        });
+                    }
                     var teamsMerged = Object.assign({}, existingTeams, teamsOut);
 
-                    await window._db.collection('flagmaz').doc(DATA_DOC).set(
-                        {
-                            schedule: schedule, playerStats: playerStats, teamRecords: teamOverrides, teamOverrides: teamOverrides,
-                            teams: teamsMerged, newTeams: newTeams, playerOverrides: playerOverrides, newPlayers: newPlayers,
-                            champions: champions, categoryOverrides: categoryOverrides, updatedAt: Date.now(),
-                            champMigrated: !!DATA._champsOk
-                        },
-                        { merge: true }
-                    );
+                    var payload = {
+                        torneo: TORNEO,
+                        schedule: schedule, playerStats: playerStats, teamRecords: teamOverrides, teamOverrides: teamOverrides,
+                        teams: teamsMerged, newTeams: newTeams, playerOverrides: playerOverrides, newPlayers: newPlayers,
+                        champions: champions, categoryOverrides: categoryOverrides, updatedAt: Date.now()
+                    };
+                    if (esTorneoNuevo) {
+                        /* Reemplaza el documento completo (sin merge) para borrar equipos, jugadores,
+                           estadísticas y jornadas del torneo anterior, guardándolos como respaldo. */
+                        if (curData) payload.archivoTorneoAnterior = curData;
+                        await window._db.collection('flagmaz').doc(DATA_DOC).set(payload);
+                    } else {
+                        await window._db.collection('flagmaz').doc(DATA_DOC).set(payload, { merge: true });
+                    }
                     console.log('Guardado en Firestore OK');
                 } catch (e) { console.error('Error guardando:', e); toast('Error al guardar, revisa tu conexión'); return; }
             }
@@ -3535,7 +3545,7 @@
         var PROBOWL_NOMS = [{"id":"u14","name":"U14","accent":"#2EC4C0","pos":{"QB":[{"id":"estrella-halcones-yellow","n":"Estrella","t":"Halcones Yellow"},{"id":"rodriguez-redskins-guinda","n":"Rodriguez","t":"Redskins Guinda"},{"id":"nicole-osuna-avengers","n":"Nicole Osuna","t":"Avengers"},{"id":"fernanda-redskins-oro","n":"Fernanda","t":"Redskins Oro"},{"id":"emili-aztecas","n":"Emili","t":"Aztecas"},{"id":"frida-barron-halcones-black","n":"Frida Barron","t":"Halcones Black"},{"id":"alcantar-redskins-blanco","n":"Alcantar","t":"Redskins Blanco"},{"id":"sofia-redskins-gris","n":"Sofia","t":"Redskins Gris"}],"WR":[{"id":"renata-castro-redskins-oro","n":"Renata Castro","t":"Redskins Oro"},{"id":"arency-halcones-yellow","n":"Arency","t":"Halcones Yellow"},{"id":"fernanda-angulo-aztecas","n":"Fernanda Angulo","t":"Aztecas"},{"id":"bribiesca-redskins-guinda","n":"Bribiesca","t":"Redskins Guinda"},{"id":"osuna-redskins-guinda","n":"Osuna","t":"Redskins Guinda"},{"id":"isabella-redskins-oro","n":"Isabella","t":"Redskins Oro"},{"id":"ximena-redskins-oro","n":"Ximena","t":"Redskins Oro"},{"id":"rosy-aztecas","n":"Rosy","t":"Aztecas"},{"id":"ivana-avengers","n":"Ivana","t":"Avengers"},{"id":"rodriguez-redskins-guinda","n":"Rodriguez","t":"Redskins Guinda"},{"id":"melanie-aztecas","n":"Melanie","t":"Aztecas"},{"id":"valentina-halcones-black","n":"Valentina","t":"Halcones Black"},{"id":"mayrin-halcones-black","n":"Mayrin","t":"Halcones Black"},{"id":"melisa-redskins-gris","n":"Melisa","t":"Redskins Gris"}],"CB":[{"id":"bernal-redskins-blanco","n":"Bernal","t":"Redskins Blanco"},{"id":"zoe-avengers","n":"Zoe","t":"Avengers"},{"id":"natalia-halconas-yellow","n":"Natalia","t":"Halconas Yellow"},{"id":"lizarraga-redskins-guinda","n":"Lizarraga","t":"Redskins Guinda"},{"id":"griselda-redskins-oro","n":"Griselda","t":"Redskins Oro"},{"id":"karime-redskins-blanco","n":"Karime","t":"Redskins Blanco"},{"id":"nahomi-halconas-yellow","n":"Nahomi","t":"Halconas Yellow"},{"id":"nicole-halconas-yellow","n":"Nicole","t":"Halconas Yellow"},{"id":"melisa-redskins-gris","n":"Melisa","t":"Redskins Gris"},{"id":"monserrat-redskins-gris","n":"Monserrat","t":"Redskins Gris"},{"id":"valeria-halcones-yellow","n":"Valeria","t":"Halcones Yellow"}]}},{"id":"u16","name":"U16","accent":"#2D8FD8","pos":{"QB":[{"id":"paris-morales-black-panters","n":"Paris Morales","t":"Black Panters"},{"id":"adriana-osuna-eternals","n":"Adriana Osuna","t":"Eternals"},{"id":"ivana-halconas-yellow","n":"Ivana","t":"Halconas Yellow"},{"id":"britanny-halconas-black","n":"Britanny","t":"Halconas Black"},{"id":"nunez-linces","n":"Nunez","t":"Linces"},{"id":"hally-hunters","n":"Hally","t":"Hunters"},{"id":"montoya-redskins","n":"Montoya","t":"Redskins"}],"WR":[{"id":"melany-morales-halconas-yellow","n":"Melany Morales","t":"Halconas Yellow"},{"id":"torres-linces","n":"Torres","t":"Linces"},{"id":"susan-juarez-halconas-yellow","n":"Susan Juarez","t":"Halconas Yellow"},{"id":"nicole-hunters","n":"Nicole","t":"Hunters"},{"id":"karla-hijar-eternals","n":"Karla Hijar","t":"Eternals"},{"id":"aynora-gomezluna-eternals","n":"Aynora Gomezluna","t":"Eternals"},{"id":"ivana-moreno-halconas-yellow","n":"Ivana Moreno","t":"Halconas Yellow"},{"id":"amayrany-black-panters","n":"Amayrany","t":"Black Panters"},{"id":"miranda-hunters","n":"Miranda","t":"Hunters"},{"id":"marilin-aztecas","n":"Marilin","t":"Aztecas"},{"id":"fatima-black-panters","n":"Fatima","t":"Black Panters"},{"id":"ana-pau-redskins","n":"Ana Pau","t":"Redskins"},{"id":"nahomi-redskins","n":"Nahomi","t":"Redskins"},{"id":"karina-eternals","n":"Karina","t":"Eternals"}],"CB":[{"id":"emili-murata-halconas-yellow","n":"Emili Murata","t":"Halconas Yellow"},{"id":"rebecca-osuna-black-panters","n":"Rebecca Osuna","t":"Black Panters"},{"id":"dafne-black-panters","n":"Dafne","t":"Black Panters"},{"id":"esmeralda-aztecas","n":"Esmeralda","t":"Aztecas"},{"id":"scarlet-aztecas","n":"Scarlet","t":"Aztecas"},{"id":"alejandra-banuelos-hunters","n":"Alejandra Bañuelos","t":"Hunters"},{"id":"yeimi-payan-black-panters","n":"Yeimi Payan","t":"Black Panters"},{"id":"valeria-redskins","n":"Valeria","t":"Redskins"},{"id":"zoe-sandoval-halcones-black","n":"Zoe Sandoval","t":"Halcones Black"},{"id":"osuna-linces","n":"Osuna","t":"Linces"},{"id":"melanie-linces","n":"Melanie","t":"Linces"}]}},{"id":"u18","name":"U18","accent":"#4FBF8F","pos":{"QB":[{"id":"arleth-halcones","n":"Arleth","t":"Halcones"},{"id":"arianne-eternals","n":"Arianne","t":"Eternals"},{"id":"maria-jose-cetis","n":"Maria Jose","t":"Cetis"},{"id":"emili-panteras","n":"Emili","t":"Panteras"},{"id":"mia-linces","n":"Mia","t":"Linces"},{"id":"dayana-aztecas","n":"Dayana","t":"Aztecas"},{"id":"fernanda-redskins","n":"Fernanda","t":"Redskins"}],"WR":[{"id":"lia-panteras","n":"Lia","t":"Panteras"},{"id":"erika-cetis","n":"Erika","t":"Cetis"},{"id":"valeria-rodriguez-halcones","n":"Valeria Rodriguez","t":"Halcones"},{"id":"maria-jose-halcones","n":"Maria Jose","t":"Halcones"},{"id":"marissa-halcones","n":"Marissa","t":"Halcones"},{"id":"alisson-cetis","n":"Alisson","t":"Cetis"},{"id":"dayanna-eternals-black","n":"Dayanna","t":"Eternals Black"},{"id":"ximena-avengers","n":"Ximena","t":"Avengers"},{"id":"danna-halcones","n":"Danna","t":"Halcones"},{"id":"yamileth-avengers","n":"Yamileth","t":"Avengers"},{"id":"nataly-panteras","n":"Nataly","t":"Panteras"},{"id":"meredy-pink","n":"Meredy","t":"Pink"},{"id":"romina-redskins","n":"Romina","t":"Redskins"},{"id":"karen-cetis","n":"Karen","t":"Cetis"}],"CB":[{"id":"priscila-aztecas","n":"Priscila","t":"Aztecas"},{"id":"lorena-pink","n":"Lorena","t":"Pink"},{"id":"aliya-halcones","n":"Aliya","t":"Halcones"},{"id":"estephania-aztecas","n":"Estephania","t":"Aztecas"},{"id":"lidia-aztecas","n":"Lidia","t":"Aztecas"},{"id":"danna-cetis","n":"Danna","t":"Cetis"},{"id":"natali-panteras","n":"Natali","t":"Panteras"},{"id":"rominna-redskins","n":"Rominna","t":"Redskins"},{"id":"renata-gonzalez-redskins","n":"Renata Gonzalez","t":"Redskins"},{"id":"yulianna-eternalitas","n":"Yulianna","t":"Eternalitas"},{"id":"nicole-pink","n":"Nicole","t":"Pink"},{"id":"sofia-black-panters","n":"Sofia","t":"Black Panters"}]}},{"id":"silver-femenil","name":"Silver Femenil","accent":"#FFC93C","pos":{"QB":[{"id":"carol-g-aztecas","n":"Carol G.","t":"Aztecas"},{"id":"leila-upsin","n":"Leila","t":"Upsin"},{"id":"joshelin-linces","n":"Joshelin","t":"Linces"},{"id":"dania-hunters","n":"Dania","t":"Hunters"},{"id":"francia-eternals","n":"Francia","t":"Eternals"},{"id":"darlene-hunters","n":"Darlene","t":"Hunters"}],"WR":[{"id":"nancy-aztecas","n":"Nancy","t":"Aztecas"},{"id":"yessica-upsin","n":"Yessica","t":"Upsin"},{"id":"frida-upsin","n":"Frida","t":"Upsin"},{"id":"meli-hunters","n":"Meli","t":"Hunters"},{"id":"stephanie-aztecas","n":"Stephanie","t":"Aztecas"},{"id":"cristina-aztecas","n":"Cristina","t":"Aztecas"},{"id":"sayra-hunters","n":"Sayra","t":"Hunters"},{"id":"darlene-hunters","n":"Darlene","t":"Hunters"},{"id":"mia-halcones","n":"Mia","t":"Halcones"},{"id":"lizarraga-linces","n":"Lizarraga","t":"Linces"},{"id":"meredy-eternals","n":"Meredy","t":"Eternals"},{"id":"alvarado-linces","n":"Alvarado","t":"Linces"},{"id":"peralta-linces","n":"Peralta","t":"Linces"},{"id":"andrea-eternals","n":"Andrea","t":"Eternals"}],"CB":[{"id":"lamia-linces","n":"Lamia","t":"Linces"},{"id":"elisa-farber-aztecas","n":"Elisa Farber","t":"Aztecas"},{"id":"victoria-aztecas","n":"Victoria","t":"Aztecas"},{"id":"michelle-eternals","n":"Michelle","t":"Eternals"},{"id":"sofia-black-panters","n":"Sofia","t":"Black Panters"},{"id":"paulina-black-panters","n":"Paulina","t":"Black Panters"},{"id":"rochin-linces","n":"Rochin","t":"Linces"},{"id":"maydian-black-panters","n":"Maydian","t":"Black Panters"},{"id":"marina-hunters","n":"Marina","t":"Hunters"},{"id":"vanessa-eternals","n":"Vanessa","t":"Eternals"},{"id":"lizbeth-upsin","n":"Lizbeth","t":"Upsin"}]}},{"id":"golden-femenil","name":"Golden Femenil","accent":"#FF9645","pos":{"QB":[{"id":"viri-hunters","n":"Viri","t":"Hunters"},{"id":"vanessa-halcones","n":"Vanessa","t":"Halcones"},{"id":"nahomi-ozma-kappa","n":"Nahomi","t":"Ozma Kappa"},{"id":"chio-redskins","n":"Chio","t":"Redskins"},{"id":"alejandra-blits","n":"Alejandra","t":"Blits"}],"WR":[{"id":"andy-hunters","n":"Andy","t":"Hunters"},{"id":"lopez-hunters","n":"Lopez","t":"Hunters"},{"id":"fernanda-halcones","n":"Fernanda","t":"Halcones"},{"id":"ana-carolina-blits","n":"Ana Carolina","t":"Blits"},{"id":"samantha-black-panters","n":"Samantha","t":"Black Panters"},{"id":"rubi-redskins","n":"Rubi","t":"Redskins"},{"id":"paulina-ozma-kappa","n":"Paulina","t":"Ozma Kappa"},{"id":"gaby-hunters","n":"Gaby","t":"Hunters"},{"id":"ximena-chavez-blits","n":"Ximena Chavez","t":"Blits"},{"id":"nahomi-blits","n":"Nahomi","t":"Blits"},{"id":"ximena-halcones","n":"Ximena","t":"Halcones"}],"CB":[{"id":"anais-halcones","n":"Anais","t":"Halcones"},{"id":"ximena-diaz-blits","n":"Ximena Diaz","t":"Blits"},{"id":"karely-halcones","n":"Karely","t":"Halcones"},{"id":"citlali-ozma-kappa","n":"Citlali","t":"Ozma Kappa"},{"id":"arlette-flores-halcones","n":"Arlette Flores","t":"Halcones"},{"id":"juseiri-ozma-kappa","n":"Juseiri","t":"Ozma Kappa"},{"id":"abigail-black-panters","n":"Abigail","t":"Black Panters"},{"id":"luna-halcones","n":"Luna","t":"Halcones"},{"id":"pixie-hunters","n":"Pixie","t":"Hunters"},{"id":"carolina-redskins","n":"Carolina","t":"Redskins"},{"id":"mafer-hunters","n":"Mafer","t":"Hunters"}]}},{"id":"varonil","name":"Varonil","accent":"#e8447a","pos":{"QB":[{"id":"jair-pieles-rojas","n":"Jair","t":"Pieles Rojas"},{"id":"marlon-jaibas","n":"Marlon","t":"Jaibas"},{"id":"daniel-caballeros","n":"Daniel","t":"Caballeros"},{"id":"roberto-redskins","n":"Roberto","t":"Redskins"},{"id":"iker-aztecas","n":"Iker","t":"Aztecas"},{"id":"dostor-hunters","n":"Dostor","t":"Hunters"},{"id":"palomera-panteras","n":"Palomera","t":"Panteras"},{"id":"alfonzo-arrolladora","n":"Alfonzo","t":"Arrolladora"}],"WR":[{"id":"joshua-pieles-rojas","n":"Joshua","t":"Pieles Rojas"},{"id":"ramon-jaibas","n":"Ramon","t":"Jaibas"},{"id":"gabriel-caballeros","n":"Gabriel","t":"Caballeros"},{"id":"diego-jaibas","n":"Diego","t":"Jaibas"},{"id":"jonatan-pieles-rojas","n":"Jonatan","t":"Pieles Rojas"},{"id":"jesus-pieles-rojas","n":"Jesus","t":"Pieles Rojas"},{"id":"kelvin-pieles-rojas","n":"Kelvin","t":"Pieles Rojas"},{"id":"pulido-jaibas","n":"Pulido","t":"Jaibas"},{"id":"jazbek-hunters","n":"Jazbek","t":"Hunters"},{"id":"edson-arrolladora","n":"Edson","t":"Arrolladora"},{"id":"kevin-arrolladora","n":"Kevin","t":"Arrolladora"},{"id":"luis-aztecas","n":"Luis","t":"Aztecas"},{"id":"diego-panteras","n":"Diego","t":"Panteras"},{"id":"gabriel-redskins","n":"Gabriel","t":"Redskins"},{"id":"yisus-hunters","n":"Yisus","t":"Hunters"},{"id":"axel-panteras","n":"Axel","t":"Panteras"}],"CB":[{"id":"aaron-caballeros","n":"Aaron","t":"Caballeros"},{"id":"jose-amedh-redskins","n":"Jose Amedh","t":"Redskins"},{"id":"mazorra-jaibas","n":"Mazorra","t":"Jaibas"},{"id":"medina-aztecas","n":"Medina","t":"Aztecas"},{"id":"nestor-aztecas","n":"Nestor","t":"Aztecas"},{"id":"burgara-linces","n":"Burgara","t":"Linces"},{"id":"tete-panteras","n":"Tete","t":"Panteras"},{"id":"juan-diego-caballeros","n":"Juan Diego","t":"Caballeros"},{"id":"tavo-arrolladora","n":"Tavo","t":"Arrolladora"},{"id":"luis-arrolladora","n":"Luis","t":"Arrolladora"},{"id":"pedro-jaibas","n":"Pedro","t":"Jaibas"}]}}];
         var PB_POS = [{ k: 'QB', lbl: 'Quarterback' }, { k: 'WR', lbl: 'Receptor' }, { k: 'CB', lbl: 'Cornerback' }];
         var PB_TOP = { QB: 2, WR: 8, CB: 8 };           /* seleccionados por categoría */
-        var PROBOWL_COL = 'probowl_votes_t2';
+        var PROBOWL_COL = 'probowl_votes';
         /* 5 oct 2026, 10:00 pm Mazatlán (UTC-7) = 6 oct 05:00 UTC. Debe coincidir con las reglas de Firestore. */
         var PROBOWL_CLOSE = Date.UTC(2026, 9, 6, 5, 0, 0);
         var PROBOWL_SHOW = PROBOWL_CLOSE + 60000;       /* 10:01 pm: se muestran resultados */
@@ -3753,7 +3763,7 @@
             if (proState.finalLoading || !window._db) return;
             proState.finalLoading = true; proState.finalErr = ''; render();
             try {
-                var ref = window._db.collection('probowl_results').doc('final_t2');
+                var ref = window._db.collection('probowl_results').doc('final');
                 var snap = await ref.get();
                 if (!snap.exists && !ADMIN) {
                     /* espera aleatoria para que no todos cuenten los votos al mismo tiempo */
