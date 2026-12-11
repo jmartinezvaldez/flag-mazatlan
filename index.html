@@ -2421,7 +2421,10 @@
         function stripBlob(v) { return (typeof v === 'string' && v.indexOf('data:') === 0) ? '' : v; }
 
         /* Une campeones de Firestore sobre la lista local (misma lógica que el admin usa al guardar). */
+        /* Campeones agregados en el admin que duplican los que ya vienen en el código con foto. */
+        var CHAMP_DUPLICADOS = { mxikzcdmjzq2v: 1, mxil12a9qr0rd: 1, mxil2u2ecuijh: 1, mxilf9ppi5c2k: 1, mxilfonxg1suo: 1, mxiljtvlo90h5: 1 };
         function mergeChampions(base, list) {
+            list = (list || []).filter(function (rc) { return !CHAMP_DUPLICADOS[rc.id]; });
             var byId = {};
             (base.champions || []).forEach(function (c) { byId[c.id] = c; });
             (list || []).forEach(function (rc) {
@@ -2621,6 +2624,7 @@
                                 var champById = {};
                                 (baseData.champions || []).forEach(function (c) { champById[c.id] = c; });
                                 remote.champions.forEach(function (rc) {
+                                    if (CHAMP_DUPLICADOS[rc.id]) return;
                                     var lc = champById[rc.id];
                                     if (lc) {
                                         lc.team = rc.team || lc.team; lc.runnerUp = rc.runnerUp || lc.runnerUp; lc.score = rc.score || lc.score;
